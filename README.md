@@ -140,7 +140,7 @@ fortknox_vault_report_v4.22_20260421_143000.xlsx
 
 | Folder | Purpose |
 |--------|---------|
-| [reporting/](reporting/) | Protection group run reports and FortKnox vault data transfer reports |
+| [reporting/](reporting/) | Protection group run reports, FortKnox vault data transfer reports, and VM protection coverage (unprotected VM) reports |
 | [protection/](protection/) | Protection group management — run, pause, clone jobs |
 | [recovery/](recovery/) | Restore automation — VMs, files, file/folder recovery |
 | [storage/](storage/) | Capacity planning, views, storage domain reporting |
@@ -301,6 +301,7 @@ python3 reporting/protection_group_report.py --apikey <key> --start 2026-03-01 -
 python3 reporting/fortknox_vault_report.py --days 30
 python3 reporting/fortknox_vault_report.py --mode trend --days 30
 python3 reporting/fortknox_vault_report.py --start 2026-03-01 --end 2026-03-31 --cluster prod-east
+python3 reporting/vm_protection_report.py --exclude-name '^vCLS'
 ```
 
 ### Alerts

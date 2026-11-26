@@ -44,7 +44,8 @@ cohesity-automation/
 │   └── restore_vm.py
 ├── reporting/
 │   ├── fortknox_vault_report.py
-│   └── protection_group_report.py
+│   ├── protection_group_report.py
+│   └── vm_protection_report.py
 ├── storage/
 │   ├── capacity_report.py
 │   ├── list_views.py

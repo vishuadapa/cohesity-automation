@@ -7,6 +7,22 @@ Commit types: `feat` (new feature), `fix` (bug fix), `refactor` (restructure), `
 
 ---
 
+## [2026-11-26] feat(reporting): vm_protection_report v1.0 — VM protection coverage across all Helios clusters
+
+### Added — `reporting/vm_protection_report.py`
+- New Helios-only (API key) report that walks every connected cluster and inventories every VMware VM with its protection status, to identify VMs in vCenter that are not being protected.
+- **Columns**: Cohesity Cluster, vCenter, Datacenter, ESXi Cluster, ESXi Host, VM Name, Tags (`Category: Tag`), Protection Status, Protected On Any Cluster, Protection Group(s), Policy, Last Backup, Days Since Last Backup, Last Run Status, Power State, Is Template, OS Type, VM UUID.
+- **Tabs**: About, Summary (counts per cluster + vCenter, collection status), Unprotected VMs (one row per VM not protected on any cluster), VM Inventory (all VMs per cluster). All tabs at 130% zoom.
+- **Cross-cluster awareness**: a VM whose vCenter is registered on several Cohesity clusters is only listed as unprotected if no cluster protects it.
+- Options: `--cluster`, `--num-runs`, `--exclude-name`, `--exclude-templates`, `--timezone`, `--ca-bundle`, `--insecure`, `--clear-credentials`.
+- Disconnected or failing clusters are skipped, not fatal, and are called out on the Summary tab and at the end of the run.
+- APIs: `GET /mcm/clusters/connectionStatus`, `GET /public/protectionSources`, `GET /public/protectionSources/protectedObjects`, `GET /v2/data-protect/protection-groups`, `GET /v2/data-protect/protection-groups/{id}/runs`.
+
+### Docs
+- Added `reporting/vm_protection_report.md`; updated `reporting/README.md`, root `README.md`, and `CLAUDE.md` repository layout.
+
+---
+
 ## [2026-08-01] docs(mcp): add v5 step-by-step testing guide (Word document)
 
 ### Added — `mcp/Cohesity_MCP_v5_Testing_Guide.docx`
