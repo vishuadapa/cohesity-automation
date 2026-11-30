@@ -33,16 +33,24 @@ Output is a single Excel workbook:
 
 Version history:
   1.0 (2026-11-26) — Initial release.
+  1.1 (2026-11-30) — Exclude-tag awareness. VMs carrying a vSphere tag that
+                     matches --exclude-tag (default: any tag containing
+                     "exclude", e.g. backup_exclude) are flagged in a new
+                     "Exclude Tag" column. Summary tab gains "Excluded (Tag)"
+                     and "Unprotected, Not Excluded" columns so the
+                     unprotected count can be reconciled against intentional
+                     exclusions at a glance.
 
 Usage:
   python3 vm_protection_report.py                       # key from keychain / prompt
   python3 vm_protection_report.py --apikey <key>
   python3 vm_protection_report.py --cluster prod-east   # name filter (substring)
   python3 vm_protection_report.py --exclude-name '^vCLS'
+  python3 vm_protection_report.py --exclude-tag '^backup_exclude$'
   python3 vm_protection_report.py --ca-bundle /path/to/ca.pem
 """
 
-__version__ = "1.0"
+__version__ = "1.1"
 
 import argparse
 import getpass
@@ -305,10 +313,12 @@ def walk_vcenter(root: dict) -> list:
     # Resolve tags to "Category: Tag" now that every kTag node has been seen
     for vm in vms.values():
         labels = []
+        vm["tag_names"] = []
         for t in vm.pop("_tags"):
             tname = t.get("name") or ""
             if not tname:
                 continue
+            vm["tag_names"].append(tname)
             cat = tag_cats.get(t.get("id"), "")
             labels.append(f"{cat}: {tname}" if cat else tname)
         vm["tags"] = "; ".join(sorted(set(labels), key=str.lower))
@@ -411,7 +421,8 @@ def get_last_backups(headers: dict, groups: list, num_runs: int) -> tuple:
 # ---------------------------------------------------------------------------
 
 def collect_cluster(api_key: str, cluster: dict, num_runs: int, tz,
-                    exclude_re, include_templates: bool) -> tuple:
+                    exclude_re, include_templates: bool,
+                    exclude_tag_re=None) -> tuple:
     """Return (rows, notes) for one cluster. Raises ApiError if the tree fetch fails."""
     cname   = cluster.get("name", "Unknown")
     headers = helios_headers(api_key, cluster.get("clusterId"))
@@ -463,6 +474,7 @@ def collect_cluster(api_key: str, cluster: dict, num_runs: int, tz,
 
         vm.update({
             "cohesity_cluster":  cname,
+            "excluded":          "Yes" if _has_exclude_tag(vm, exclude_tag_re) else "No",
             "status":            STATUS_PROTECTED if protected else STATUS_UNPROTECTED,
             "groups":            "; ".join(sorted(groups_set, key=str.lower)),
             "policies":          "; ".join(sorted(po["policies"], key=str.lower)) if po else "",
@@ -473,6 +485,12 @@ def collect_cluster(api_key: str, cluster: dict, num_runs: int, tz,
         })
         rows.append(vm)
     return rows, notes
+
+
+def _has_exclude_tag(vm: dict, exclude_tag_re) -> bool:
+    """True if any tag name on the VM (the tag itself, not its category) matches."""
+    return bool(exclude_tag_re) and any(
+        exclude_tag_re.search(t) for t in vm.get("tag_names") or ())
 
 
 def _usecs_to_dt(usecs: int, tz):
@@ -533,6 +551,7 @@ INVENTORY_COLUMNS = [
     ("ESXi Host",                 "esxi_host"),
     ("VM Name",                   "vm_name"),
     ("Tags",                      "tags"),
+    ("Exclude Tag",               "excluded"),
     ("Protection Status",         "status"),
     ("Protected On Any Cluster",  "protected_anywhere"),
     ("Protection Group(s)",       "groups"),
@@ -553,6 +572,7 @@ UNPROTECTED_COLUMNS = [
     ("ESXi Host",                 "esxi_host"),
     ("VM Name",                   "vm_name"),
     ("Tags",                      "tags"),
+    ("Exclude Tag",               "excluded"),
     ("Protection Status",         "status"),
     ("Seen By Cohesity Cluster(s)", "seen_by"),
     ("Power State",               "power_state"),
@@ -577,6 +597,10 @@ _FIELD_REF = [
     ("Tags", "vSphere tags on the VM as 'Category: Tag', semicolon-separated",
      "vmWareProtectionSource.tagAttributes[].name (+ kTagCategory parent)",
      "GET /public/protectionSources"),
+    ("Exclude Tag",
+     "Yes if any of the VM's tags matches the --exclude-tag pattern (default: tag "
+     "name contains 'exclude', e.g. backup_exclude) — i.e. the VM is intentionally "
+     "left out of backup", "Computed from Tags", "Computed"),
     ("Protection Status",
      "Protected if the VM is in the cluster's protected-object list, appears in a "
      "recent protection group run, or the source tree flags it as protected. "
@@ -686,16 +710,23 @@ def _sheet_summary(wb, rows: list, cluster_results: list):
         ("Cohesity Cluster", "cluster"), ("vCenter", "vcenter"),
         ("Total VMs", "total"), ("Protected", "protected"),
         ("Unprotected", "unprotected"),
+        ("Excluded (Tag)", "excluded"),
+        ("Unprotected, Not Excluded", "unprot_not_excl"),
         ("Unprotected On Every Cluster", "unprot_all"),
         ("% Protected", "pct"), ("Collection Status", "note"),
     ]
     agg = {}
     for r in rows:
         a = agg.setdefault((r["cohesity_cluster"], r["vcenter"]),
-                           {"total": 0, "protected": 0, "unprot_all": 0})
+                           {"total": 0, "protected": 0, "unprot_all": 0,
+                            "excluded": 0, "unprot_not_excl": 0})
         a["total"] += 1
         if r["status"] == STATUS_PROTECTED:
             a["protected"] += 1
+        elif r["excluded"] != "Yes":
+            a["unprot_not_excl"] += 1
+        if r["excluded"] == "Yes":
+            a["excluded"] += 1
         if r["protected_anywhere"] == "No":
             a["unprot_all"] += 1
 
@@ -711,6 +742,8 @@ def _sheet_summary(wb, rows: list, cluster_results: list):
                 "cluster": k[0], "vcenter": k[1], "total": a["total"],
                 "protected": a["protected"],
                 "unprotected": a["total"] - a["protected"],
+                "excluded": a["excluded"],
+                "unprot_not_excl": a["unprot_not_excl"],
                 "unprot_all": a["unprot_all"],
                 "pct": round(100 * a["protected"] / a["total"], 1) if a["total"] else None,
                 "note": note,
@@ -720,7 +753,8 @@ def _sheet_summary(wb, rows: list, cluster_results: list):
     # Totals row — unique VMs are counted on the Unprotected VMs tab instead
     tr = ws.max_row + 2
     ws.cell(tr, 1, "Total (rows; a VM seen by two clusters counts twice)").font = Font(bold=True)
-    for ci, key in ((3, "total"), (4, "protected"), (5, "unprotected")):
+    for ci, key in ((3, "total"), (4, "protected"), (5, "unprotected"),
+                    (6, "excluded"), (7, "unprot_not_excl")):
         ws.cell(tr, ci, sum(t.get(key) or 0 for t in table)).font = Font(bold=True)
 
 
@@ -783,6 +817,7 @@ def _sheet_about(wb, meta: dict):
         ("Cluster Filter",      meta["cluster_filter"]),
         ("Runs Scanned / Group", meta["num_runs"]),
         ("Exclude Name Regex",  meta["exclude"]),
+        ("Exclude Tag Regex",   meta["exclude_tag"]),
         ("Templates Included",  meta["templates"]),
         ("Clusters Reported",   meta["clusters_ok"]),
         ("Clusters Skipped",    meta["clusters_skipped"]),
@@ -799,7 +834,13 @@ def _sheet_about(wb, meta: dict):
         "Protected VM with a blank Last Backup has had no successful backup in that "
         "window and deserves attention. Inventory reflects each cluster's last "
         "vCenter source refresh, so very recently created VMs may be missing. "
-        "Skipped clusters (see Summary) are not represented at all.", 110)
+        "Skipped clusters (see Summary) are not represented at all. "
+        "Summary reconciliation: 'Excluded (Tag)' counts VMs carrying a tag that matches "
+        "the Exclude Tag Regex (protected or not); 'Unprotected, Not Excluded' counts "
+        "unprotected VMs WITHOUT such a tag and should be 0 when every unprotected VM is "
+        "an intentional exclusion. If Excluded (Tag) is larger than Unprotected, some "
+        "exclude-tagged VMs are still being backed up — filter VM Inventory on "
+        "Exclude Tag = Yes and Protection Status = Protected.", 170)
 
     _section("Report Fields")
     _header_row(["Column Name", "Description", "Source Field Path", "API Endpoint"])
@@ -881,6 +922,12 @@ Examples:
     parser.add_argument("--exclude-name", dest="exclude_name", default=None, metavar="REGEX",
                         help="Skip VMs whose name matches this regex (case-insensitive), "
                              "e.g. '^vCLS'")
+    parser.add_argument("--exclude-tag", dest="exclude_tag", default="exclude",
+                        metavar="REGEX",
+                        help="Tag-name regex (case-insensitive) marking VMs that are "
+                             "intentionally not backed up. Drives the 'Exclude Tag' and "
+                             "Summary 'Excluded (Tag)' columns. Default: 'exclude' "
+                             "(matches e.g. backup_exclude). Pass '' to disable.")
     parser.add_argument("--exclude-templates", dest="exclude_templates", action="store_true",
                         help="Leave VM templates out of the report")
     parser.add_argument("--timezone", default="UTC", metavar="IANA_TZ",
@@ -931,6 +978,14 @@ def main():
             print(f"ERROR: Invalid --exclude-name regex: {e}")
             sys.exit(1)
 
+    exclude_tag_re = None
+    if args.exclude_tag:
+        try:
+            exclude_tag_re = re.compile(args.exclude_tag, re.IGNORECASE)
+        except re.error as e:
+            print(f"ERROR: Invalid --exclude-tag regex: {e}")
+            sys.exit(1)
+
     if args.num_runs < 1:
         print("ERROR: --num-runs must be at least 1.")
         sys.exit(1)
@@ -955,7 +1010,8 @@ def main():
             continue
         try:
             rows, notes = collect_cluster(api_key, c, args.num_runs, tz, exclude_re,
-                                          include_templates=not args.exclude_templates)
+                                          include_templates=not args.exclude_templates,
+                                          exclude_tag_re=exclude_tag_re)
         except ApiError as e:
             print(f"    SKIPPED: could not read VMware sources ({e})")
             cluster_results.append({"name": cname, "ok": False,
@@ -981,6 +1037,7 @@ def main():
         "cluster_filter":   args.cluster or "(all clusters)",
         "num_runs":         args.num_runs,
         "exclude":          args.exclude_name or "(none)",
+        "exclude_tag":      args.exclude_tag or "(disabled)",
         "templates":        "No" if args.exclude_templates else "Yes",
         "clusters_ok":      len(cluster_results) - len(skipped),
         "clusters_skipped": ", ".join(skipped) if skipped else "(none)",

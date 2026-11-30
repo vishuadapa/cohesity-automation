@@ -7,6 +7,19 @@ Commit types: `feat` (new feature), `fix` (bug fix), `refactor` (restructure), `
 
 ---
 
+## [2026-11-30] feat(reporting): vm_protection_report v1.1 — exclude-tag reconciliation on Summary tab
+
+### Changed — `reporting/vm_protection_report.py`
+- **Summary tab**: new `Excluded (Tag)` column next to `Unprotected` (count of VMs carrying an exclude tag) and `Unprotected, Not Excluded` (unprotected VMs with no exclude tag — the real gap; `0` means every unprotected VM is an intentional exclusion). Both included in the totals row.
+- **VM Inventory / Unprotected VMs tabs**: new `Exclude Tag` (Yes/No) column after `Tags`, filterable.
+- New `--exclude-tag REGEX` option (case-insensitive, matched against the tag name). Default `exclude`, which matches e.g. `backup_exclude`; pass `''` to disable.
+- About tab: `Exclude Tag Regex` parameter, field reference entry, and reconciliation note.
+
+### Docs
+- `reporting/vm_protection_report.md` updated (option, columns, reconciliation section).
+
+---
+
 ## [2026-11-26] feat(reporting): vm_protection_report v1.0 — VM protection coverage across all Helios clusters
 
 ### Added — `reporting/vm_protection_report.py`

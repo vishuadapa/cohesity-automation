@@ -9,7 +9,7 @@ Required packages:
 pip install requests openpyxl keyring
 ```
 
-**Version:** 1.0
+**Version:** 1.1
 
 ---
 
@@ -27,6 +27,9 @@ python3 vm_protection_report.py --cluster prod
 
 # Ignore vCLS agent VMs and templates:
 python3 vm_protection_report.py --exclude-name '^vCLS' --exclude-templates
+
+# Only an exact tag name counts as an intentional exclusion (default: any tag containing "exclude"):
+python3 vm_protection_report.py --exclude-tag '^backup_exclude$'
 
 # Last Backup in local time instead of UTC:
 python3 vm_protection_report.py --timezone America/Chicago
@@ -48,6 +51,7 @@ Output file is created automatically as `vm_protection_report_v<ver>_YYYYMMDD_HH
 | `--output` | Output Excel filename |
 | `--num-runs N` | Recent runs scanned per protection group to find each VM's last successful backup (default: `10`) |
 | `--exclude-name REGEX` | Skip VMs whose name matches this regex (case-insensitive), e.g. `'^vCLS'` |
+| `--exclude-tag REGEX` | Tag-name regex (case-insensitive) marking VMs intentionally left out of backup. Default: `exclude` (matches e.g. `backup_exclude`). Pass `''` to disable |
 | `--exclude-templates` | Leave VM templates out of the report |
 | `--timezone IANA_TZ` | Timezone for `Last Backup` (default: `UTC`) |
 | `--clear-credentials` | Remove the stored Helios API key from the OS keychain and exit |
@@ -61,7 +65,7 @@ Output file is created automatically as `vm_protection_report_v<ver>_YYYYMMDD_HH
 | Tab | Contents |
 |-----|----------|
 | **About** | Command, parameters, notes, field reference, APIs used |
-| **Summary** | Total / Protected / Unprotected VM counts per Cohesity cluster + vCenter, and a collection status per cluster (`OK`, `PARTIAL`, `SKIPPED`) |
+| **Summary** | Total / Protected / Unprotected / Excluded (Tag) / Unprotected, Not Excluded VM counts per Cohesity cluster + vCenter, and a collection status per cluster (`OK`, `PARTIAL`, `SKIPPED`) |
 | **Unprotected VMs** | The action list — one row per VM that **no** Cohesity cluster in the report protects |
 | **VM Inventory** | One row per VM per Cohesity cluster (all VMs, protected and unprotected) |
 
@@ -80,6 +84,7 @@ All tabs are set to 130% zoom; data tabs have a frozen header and auto-filter. `
 | ESXi Host | ESXi host, when the source tree exposes it |
 | VM Name | Virtual machine name |
 | Tags | vSphere tags as `Category: Tag`, semicolon-separated |
+| Exclude Tag | `Yes` if any tag on the VM matches `--exclude-tag` (default: tag name contains `exclude`) |
 | Protection Status | `Protected` / `Unprotected` on this Cohesity cluster |
 | Protected On Any Cluster | `Yes` if any cluster in the report protects the same VM (matched on vCenter name + VM UUID) |
 | Protection Group(s) | Protection group(s) backing up the VM |
@@ -93,6 +98,18 @@ All tabs are set to 130% zoom; data tabs have a frozen header and auto-filter. `
 | VM UUID | vSphere instance UUID |
 
 The **Unprotected VMs** tab drops the per-cluster protection columns and adds `Seen By Cohesity Cluster(s)`.
+
+---
+
+## Reconciling unprotected VMs against exclude tags (Summary tab)
+
+| Column | Meaning |
+|--------|---------|
+| Unprotected | VMs not protected on this cluster |
+| Excluded (Tag) | VMs carrying an exclude tag — protected or not |
+| Unprotected, Not Excluded | Unprotected VMs **without** an exclude tag. This is the real gap; `0` means every unprotected VM is an intentional exclusion |
+
+`Unprotected = Excluded (Tag)` with `Unprotected, Not Excluded = 0` is the clean state. If `Excluded (Tag)` is larger than `Unprotected`, some exclude-tagged VMs are still being backed up — filter VM Inventory on `Exclude Tag = Yes` and `Protection Status = Protected`.
 
 ---
 
@@ -137,4 +154,5 @@ All per-cluster calls go to `helios.cohesity.com` with the `accessClusterId` hea
 
 | Version | Date | Changes |
 |---------|------|---------|
+| 1.1 | 2026-11-30 | feat: `--exclude-tag`; `Exclude Tag` column; Summary `Excluded (Tag)` and `Unprotected, Not Excluded` columns |
 | 1.0 | 2026-11-26 | feat: initial release — VM protection coverage across all Helios-connected clusters |
